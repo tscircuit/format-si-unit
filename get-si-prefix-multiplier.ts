@@ -1,4 +1,5 @@
 const SI_PREFIX_VALUES = new Map<string, number>([
+  ["P", 1e15],
   ["T", 1e12],
   ["G", 1e9],
   ["M", 1e6],

@@ -1,4 +1,5 @@
 const SI_PREFIXES = [
+  { value: 1e15, symbol: "P" },
   { value: 1e12, symbol: "T" },
   { value: 1e9, symbol: "G" },
   { value: 1e6, symbol: "M" },
@@ -8,9 +9,53 @@ const SI_PREFIXES = [
   { value: 1e-6, symbol: "µ" },
   { value: 1e-9, symbol: "n" },
   { value: 1e-12, symbol: "p" },
+  { value: 1e-15, symbol: "f" },
 ]
 
 const FALLBACK_PREFIX = SI_PREFIXES[SI_PREFIXES.length - 1]!
+
+/**
+ * Expand JavaScript's exponential notation ("1.00e+3", "1e-9") into plain
+ * decimal digits. `Number.prototype.toPrecision` and `String(number)` fall
+ * back to exponent form for magnitudes at or above 1e21 and below 1e-6, which
+ * would otherwise leak "1.00e+3" style output for values outside the largest
+ * and smallest SI prefixes (e.g. 1e18 -> "1.00e+3P").
+ */
+const expandExponential = (value: string): string => {
+  if (!value.includes("e")) return value
+
+  const [mantissa, exponentPart] = value.split("e")
+  const exponent = Number(exponentPart)
+  const negative = mantissa!.startsWith("-")
+  const unsigned = negative ? mantissa!.slice(1) : mantissa!
+  const [integerPart, fractionPart = ""] = unsigned.split(".")
+  const digits = `${integerPart}${fractionPart}`
+  const pointPosition = integerPart!.length + exponent
+
+  let expanded: string
+  if (pointPosition <= 0) {
+    expanded = `0.${"0".repeat(-pointPosition)}${digits}`
+  } else if (pointPosition >= digits.length) {
+    expanded = `${digits}${"0".repeat(pointPosition - digits.length)}`
+  } else {
+    expanded = `${digits.slice(0, pointPosition)}.${digits.slice(pointPosition)}`
+  }
+
+  return negative ? `-${expanded}` : expanded
+}
+
+/**
+ * Render a scaled value with three significant figures, never in exponential
+ * notation, and without trailing zeros after the decimal point.
+ */
+const formatScaledValue = (scaled: number): string => {
+  const rounded = Number(scaled.toPrecision(3))
+  if (rounded === 0) return "0"
+
+  const plain = expandExponential(String(rounded))
+  if (!plain.includes(".")) return plain
+  return plain.replace(/\.?0+$/, "")
+}
 
 export function formatSiUnit(value?: number | null): string {
   if (value == null) return ""
@@ -38,17 +83,7 @@ export function formatSiUnit(value?: number | null): string {
     scaled = value / prefix.value
   }
 
-  let formatted = scaled.toPrecision(3)
-
-  // Only remove trailing zeros if there's a non-zero digit after the decimal
-  if (formatted.includes(".") && !/\.0+$/.test(formatted)) {
-    formatted = formatted.replace(/0+$/, "")
-  }
-
-  // Remove any pure ".0" or ".00" suffixes
-  formatted = formatted.replace(/\.0+$/, "")
-
-  return `${formatted}${prefix.symbol}`
+  return `${formatScaledValue(scaled)}${prefix.symbol}`
 }
 
 export { formatMm } from "./format-mm"
