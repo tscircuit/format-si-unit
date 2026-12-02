@@ -1,5 +1,81 @@
 import { getSiPrefixMultiplier } from "./get-si-prefix-multiplier"
 
+const STRICT_NUMERIC_RE = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/
+const RKM_SI_PREFIX_RE =
+  /^([+-]?\d*)([fpnuµμmkKMGT])(\d+)\s*(Ω|ohms?|Ohm|F|H|V|A|Hz|s|g|m)?$/
+const RKM_UNITY_RADIX_RE = /^([+-]?\d*)([RrΩVvFfHhAa])(\d+)$/
+const TRAILING_OHM_R_RE = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*[Rr]$/
+const SPICE_MEG_RE =
+  /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*meg(ohms?|Ω|hz|v|a|f|h)?$/i
+
+const UNITY_RADIX_UNIT_MAP: Record<string, string> = {
+  r: "Ω",
+  R: "Ω",
+  Ω: "Ω",
+  v: "V",
+  V: "V",
+  f: "F",
+  F: "F",
+  h: "H",
+  H: "H",
+  a: "A",
+  A: "A",
+}
+
+const SPICE_SUFFIX_MAP: Record<string, string> = {
+  ohm: "ohm",
+  ohms: "ohm",
+  Ω: "Ω",
+  hz: "Hz",
+  v: "V",
+  a: "A",
+  f: "F",
+  h: "H",
+}
+
+function normalizeUnitInput(raw: string): string {
+  const trimmed = raw.trim()
+  if (trimmed === "") return raw
+
+  const spiceMatch = trimmed.match(SPICE_MEG_RE)
+  if (spiceMatch) {
+    const num = spiceMatch[1]!
+    const rawSuffix = spiceMatch[2]
+    const canonicalSuffix = rawSuffix
+      ? (SPICE_SUFFIX_MAP[rawSuffix.toLowerCase()] ?? rawSuffix)
+      : ""
+    return `${num}M${canonicalSuffix}`
+  }
+
+  const unityRadixMatch = trimmed.match(RKM_UNITY_RADIX_RE)
+  if (unityRadixMatch) {
+    const rawInt = unityRadixMatch[1]!
+    const radixChar = unityRadixMatch[2]!
+    const frac = unityRadixMatch[3]!
+    const intPart =
+      rawInt === "" || rawInt === "+" ? "0" : rawInt === "-" ? "-0" : rawInt
+    return `${intPart}.${frac}${UNITY_RADIX_UNIT_MAP[radixChar]!}`
+  }
+
+  const rkmPrefixMatch = trimmed.match(RKM_SI_PREFIX_RE)
+  if (rkmPrefixMatch) {
+    const rawInt = rkmPrefixMatch[1]!
+    const prefix = rkmPrefixMatch[2]!
+    const frac = rkmPrefixMatch[3]!
+    const trailingUnit = rkmPrefixMatch[4] ?? ""
+    const intPart =
+      rawInt === "" || rawInt === "+" ? "0" : rawInt === "-" ? "-0" : rawInt
+    return `${intPart}.${frac}${prefix}${trailingUnit}`
+  }
+
+  const trailingRMatch = trimmed.match(TRAILING_OHM_R_RE)
+  if (trailingRMatch) {
+    return `${trailingRMatch[1]}Ω`
+  }
+
+  return trimmed
+}
+
 export type BaseTscircuitUnit =
   | "ms"
   | "mm"
@@ -266,14 +342,25 @@ export function parseAndConvertSiUnit(
       },
     }
   }
-  const reversedInputString = v.toString().split("").reverse().join("")
+  const normalizedInput = normalizeUnitInput(v.toString())
+  if (STRICT_NUMERIC_RE.test(normalizedInput)) {
+    return {
+      value: Number.parseFloat(normalizedInput),
+      parsedUnit: null,
+      unitOfValue: null,
+    }
+  }
+  const reversedInputString = normalizedInput.split("").reverse().join("")
   const unitReversed = reversedInputString.match(/[^\d\s]+/)?.[0]
   if (!unitReversed) {
     throw new Error(`Could not determine unit: "${v}"`)
   }
   const unit = unitReversed.split("").reverse().join("")
 
-  const numberPart = v.slice(0, -unit.length)
+  const numberPart = normalizedInput.slice(0, -unit.length).trim()
+  if (!STRICT_NUMERIC_RE.test(numberPart)) {
+    throw new Error(`Could not parse numeric value from "${v}"`)
+  }
   const bareSiPrefixMultiplier = getSiPrefixMultiplier(unit)
   if (unitOfValue && bareSiPrefixMultiplier != null) {
     return {
