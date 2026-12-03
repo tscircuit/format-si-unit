@@ -3,7 +3,9 @@ import { getSiPrefixMultiplier } from "./get-si-prefix-multiplier"
 const STRICT_NUMERIC_RE = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/
 const RKM_SI_PREFIX_RE =
   /^([+-]?\d*)([fpnuµμmkKMGT])(\d+)\s*(Ω|ohms?|Ohm|F|H|V|A|Hz|s|g|m)?$/
-const RKM_UNITY_RADIX_RE = /^([+-]?\d*)([RrΩVvFfHhAa])(\d+)$/
+// Lowercase `f` is deliberately excluded: it is the femto SI prefix (handled by
+// RKM_SI_PREFIX_RE), so `4f7` means 4.7 fF. Only uppercase `F` is a farad radix.
+const RKM_UNITY_RADIX_RE = /^([+-]?\d*)([RrΩVvFHhAa])(\d+)$/
 const TRAILING_OHM_R_RE = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*[Rr]$/
 const SPICE_MEG_RE =
   /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*meg(ohms?|Ω|hz|v|a|f|h)?$/i
@@ -14,7 +16,6 @@ const UNITY_RADIX_UNIT_MAP: Record<string, string> = {
   Ω: "Ω",
   v: "V",
   V: "V",
-  f: "F",
   F: "F",
   h: "H",
   H: "H",
