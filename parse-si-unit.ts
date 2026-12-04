@@ -1,4 +1,5 @@
 import { getSiPrefixMultiplier, SI_PREFIXES } from "./get-si-prefix-multiplier"
+import { normalizeRkmNotation } from "./normalize-rkm-notation"
 
 const SI_PREFIX_PATTERN = SI_PREFIXES
   .filter((prefix) => prefix !== "")
@@ -16,7 +17,10 @@ export function parseSiUnit(value?: string | null): number | undefined {
   const trimmed = value.trim()
   if (trimmed === "") return undefined
 
-  const match = trimmed.match(SI_UNIT_PATTERN)
+  const normalized = normalizeRkmNotation(trimmed, {
+    unitlessUnityRadix: true,
+  })
+  const match = normalized.match(SI_UNIT_PATTERN)
   if (!match) return Number.NaN
 
   const numericValue = Number(match[1])
