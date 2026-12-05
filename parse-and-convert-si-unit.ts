@@ -1,4 +1,5 @@
 import { getSiPrefixMultiplier } from "./get-si-prefix-multiplier"
+import { normalizeRkmNotation } from "./normalize-rkm-notation"
 
 export type BaseTscircuitUnit =
   | "ms"
@@ -45,6 +46,8 @@ const unitMappings: Record<
       mOhm: 1e-3,
       milliohm: 1e-3,
       Ω: 1,
+      R: 1,
+      r: 1,
       ohm: 1,
       Ohm: 1,
       kΩ: 1e3,
@@ -171,6 +174,8 @@ const unitMappings: Record<
   },
 }
 
+const MEG_BASE_UNITS = new Set(["Ω", "R", "r", "F", "H", "Hz", "V", "A"])
+
 const unitMappingAndVariantSuffixes = new Set<string>()
 for (const [baseUnit, info] of Object.entries(unitMappings)) {
   unitMappingAndVariantSuffixes.add(baseUnit)
@@ -242,9 +247,12 @@ export function parseAndConvertSiUnit(
 } {
   if (v === undefined || v === null)
     return { parsedUnit: null, unitOfValue: null, value: null }
-  if (typeof v === "string" && v.match(/^-?[\d.]+$/))
+  if (
+    typeof v === "string" &&
+    /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(v.trim())
+  )
     return {
-      value: Number.parseFloat(v),
+      value: Number.parseFloat(v.trim()),
       parsedUnit: null,
       unitOfValue: null,
     }
@@ -266,14 +274,45 @@ export function parseAndConvertSiUnit(
       },
     }
   }
-  const reversedInputString = v.toString().split("").reverse().join("")
-  const unitReversed = reversedInputString.match(/[^\d\s]+/)?.[0]
-  if (!unitReversed) {
-    throw new Error(`Could not determine unit: "${v}"`)
+  const normalizedInput = normalizeRkmNotation(v).trim()
+  const match = normalizedInput.match(
+    /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*([^\d\s]+)$/,
+  )
+  if (!match) {
+    throw new Error(`Could not parse SI unit value: "${v}"`)
   }
-  const unit = unitReversed.split("").reverse().join("")
+  const [, numberPart, unit] = match
 
-  const numberPart = v.slice(0, -unit.length)
+  if (/^meg$/i.test(unit)) {
+    return {
+      parsedUnit: null,
+      unitOfValue: unitOfValue ?? null,
+      value: Number.parseFloat(numberPart) * 1e6,
+    }
+  }
+
+  const megUnitMatch = unit.match(/^meg(.+)$/i)
+  if (megUnitMatch) {
+    const rest = megUnitMatch[1]!
+    if (/^ohm$/i.test(rest)) {
+      return {
+        parsedUnit: unit,
+        unitOfValue: "Ω",
+        value: Number.parseFloat(numberPart) * 1e6,
+      }
+    }
+    // `meg` is the multiplier, so only an unprefixed electrical unit may follow
+    if (MEG_BASE_UNITS.has(rest)) {
+      const { baseUnit } = getBaseTscircuitUnit(rest)
+      return {
+        parsedUnit: unit,
+        unitOfValue: baseUnit,
+        value: Number.parseFloat(numberPart) * 1e6,
+      }
+    }
+    throw new Error(`Could not parse SI unit value: "${v}"`)
+  }
+
   const bareSiPrefixMultiplier = getSiPrefixMultiplier(unit)
   if (unitOfValue && bareSiPrefixMultiplier != null) {
     return {
