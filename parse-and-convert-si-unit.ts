@@ -1,5 +1,5 @@
 import { SI_PREFIXES, getSiPrefixMultiplier } from "./get-si-prefix-multiplier"
-import { isBrokenNumber, parseSiText } from "./parse-si-text"
+import { isNumeralFragment, scanQuantity } from "./scan-quantity"
 
 export type BaseTscircuitUnit =
   | "ms"
@@ -14,255 +14,254 @@ export type BaseTscircuitUnit =
   | "F"
   | "H"
 
-type UnitDefinition = {
-  baseUnit: BaseTscircuitUnit
+type UnitScale = {
+  base: BaseTscircuitUnit
   factor: number
-  /** Whether one SI prefix may be written in front of it, as in "kΩ" or "mm" */
-  acceptsPrefix: boolean
 }
 
-const UNITS: Record<string, UnitDefinition> = {
-  Hz: { baseUnit: "Hz", factor: 1, acceptsPrefix: true },
-  g: { baseUnit: "g", factor: 1, acceptsPrefix: true },
-  Ω: { baseUnit: "Ω", factor: 1, acceptsPrefix: true },
+type Unit = UnitScale & {
+  /** Whether one SI prefix may precede this unit, as in "kΩ" or "mm" */
+  prefixable: boolean
+}
+
+const UNITS: Record<string, Unit> = {
+  Hz: { base: "Hz", factor: 1, prefixable: true },
+  g: { base: "g", factor: 1, prefixable: true },
+  Ω: { base: "Ω", factor: 1, prefixable: true },
   // U+2126 OHM SIGN, which looks the same as the U+03A9 omega above
-  "\u2126": { baseUnit: "Ω", factor: 1, acceptsPrefix: true },
-  ohm: { baseUnit: "Ω", factor: 1, acceptsPrefix: true },
-  Ohm: { baseUnit: "Ω", factor: 1, acceptsPrefix: true },
-  R: { baseUnit: "Ω", factor: 1, acceptsPrefix: false },
-  milliohm: { baseUnit: "Ω", factor: 1e-3, acceptsPrefix: false },
-  megohm: { baseUnit: "Ω", factor: 1e6, acceptsPrefix: false },
-  Megohm: { baseUnit: "Ω", factor: 1e6, acceptsPrefix: false },
-  V: { baseUnit: "V", factor: 1, acceptsPrefix: true },
-  A: { baseUnit: "A", factor: 1, acceptsPrefix: true },
-  ma: { baseUnit: "A", factor: 1e-3, acceptsPrefix: false },
-  F: { baseUnit: "F", factor: 1, acceptsPrefix: true },
-  H: { baseUnit: "H", factor: 1, acceptsPrefix: true },
-  l: { baseUnit: "ml", factor: 1e3, acceptsPrefix: true },
-  L: { baseUnit: "ml", factor: 1e3, acceptsPrefix: true },
-  deg: { baseUnit: "deg", factor: 1, acceptsPrefix: false },
-  rad: { baseUnit: "deg", factor: 180 / Math.PI, acceptsPrefix: true },
-  s: { baseUnit: "ms", factor: 1e3, acceptsPrefix: true },
-  m: { baseUnit: "mm", factor: 1e3, acceptsPrefix: true },
-  cm: { baseUnit: "mm", factor: 10, acceptsPrefix: false },
-  dm: { baseUnit: "mm", factor: 100, acceptsPrefix: false },
-  in: { baseUnit: "mm", factor: 25.4, acceptsPrefix: false },
-  IN: { baseUnit: "mm", factor: 25.4, acceptsPrefix: false },
-  ft: { baseUnit: "mm", factor: 304.8, acceptsPrefix: false },
-  FT: { baseUnit: "mm", factor: 304.8, acceptsPrefix: false },
-  yd: { baseUnit: "mm", factor: 914.4, acceptsPrefix: false },
-  mi: { baseUnit: "mm", factor: 1.609344e6, acceptsPrefix: false },
-  mil: { baseUnit: "mm", factor: 0.0254, acceptsPrefix: false },
+  "\u2126": { base: "Ω", factor: 1, prefixable: true },
+  ohm: { base: "Ω", factor: 1, prefixable: true },
+  Ohm: { base: "Ω", factor: 1, prefixable: true },
+  R: { base: "Ω", factor: 1, prefixable: false },
+  milliohm: { base: "Ω", factor: 1e-3, prefixable: false },
+  megohm: { base: "Ω", factor: 1e6, prefixable: false },
+  Megohm: { base: "Ω", factor: 1e6, prefixable: false },
+  V: { base: "V", factor: 1, prefixable: true },
+  A: { base: "A", factor: 1, prefixable: true },
+  ma: { base: "A", factor: 1e-3, prefixable: false },
+  F: { base: "F", factor: 1, prefixable: true },
+  H: { base: "H", factor: 1, prefixable: true },
+  l: { base: "ml", factor: 1e3, prefixable: true },
+  L: { base: "ml", factor: 1e3, prefixable: true },
+  deg: { base: "deg", factor: 1, prefixable: false },
+  rad: { base: "deg", factor: 180 / Math.PI, prefixable: true },
+  s: { base: "ms", factor: 1e3, prefixable: true },
+  m: { base: "mm", factor: 1e3, prefixable: true },
+  cm: { base: "mm", factor: 10, prefixable: false },
+  dm: { base: "mm", factor: 100, prefixable: false },
+  in: { base: "mm", factor: 25.4, prefixable: false },
+  IN: { base: "mm", factor: 25.4, prefixable: false },
+  ft: { base: "mm", factor: 304.8, prefixable: false },
+  FT: { base: "mm", factor: 304.8, prefixable: false },
+  yd: { base: "mm", factor: 914.4, prefixable: false },
+  mi: { base: "mm", factor: 1.609344e6, prefixable: false },
+  mil: { base: "mm", factor: 0.0254, prefixable: false },
 }
 
-/** Longest first, so a multi-letter prefix wins over its first letter */
-const PREFIXES_LONGEST_FIRST = SI_PREFIXES.filter(
-  (prefix) => prefix !== "",
-).sort((a, b) => b.length - a.length)
+/** Sorted longest-first so a multi-letter prefix wins over its first letter */
+const PREFIXES_BY_LENGTH = SI_PREFIXES.filter((prefix) => prefix !== "").sort(
+  (a, b) => b.length - a.length,
+)
 
 type ResolvedUnit = {
+  symbol: string | null
+  base: BaseTscircuitUnit | null
+  factor: number
+}
+
+type Point = {
+  x: number
+  y: number
+}
+
+type PointInput = {
+  x: string | number
+  y: string | number
+}
+
+type Quantity<T> = {
+  symbol: string | null
+  base: BaseTscircuitUnit | null
+  value: T | null
+}
+
+type ParsedQuantity<T> = {
   parsedUnit: string | null
   unitOfValue: BaseTscircuitUnit | null
-  multiplier: number
+  value: T | null
 }
 
-function getUnitDefinition(unitText: string): UnitDefinition | undefined {
-  if (!Object.hasOwn(UNITS, unitText)) return undefined
-  return UNITS[unitText]
+function findUnit(symbol: string): Unit | undefined {
+  if (!Object.hasOwn(UNITS, symbol)) return undefined
+  return UNITS[symbol]
 }
 
-/** Splits "kΩ" into the multiplier of "k" and the unit "Ω" */
-function splitPrefixedUnit(unitText: string) {
-  for (const prefix of PREFIXES_LONGEST_FIRST) {
-    if (!unitText.startsWith(prefix)) continue
-    const unit = getUnitDefinition(unitText.slice(prefix.length))
-    if (unit?.acceptsPrefix) {
-      return { prefixMultiplier: getSiPrefixMultiplier(prefix)!, unit }
+/** Finds a prefixed unit like "kΩ" and returns its base unit and combined factor */
+function findPrefixedUnit(symbol: string): UnitScale | undefined {
+  for (const prefix of PREFIXES_BY_LENGTH) {
+    if (!symbol.startsWith(prefix)) continue
+    const unit = findUnit(symbol.slice(prefix.length))
+    if (!unit?.prefixable) continue
+    let factor = getSiPrefixMultiplier(prefix)! * unit.factor
+    // Powers of ten can multiply to float noise, e.g. 1e-9 * 1e3 is
+    // 0.0000010000000000000002, so round those back to the exact power
+    if (unit.factor !== 1 && Number.isInteger(unit.factor)) {
+      factor = Number(factor.toPrecision(15))
     }
+    return { base: unit.base, factor }
   }
   return undefined
 }
 
-function resolveUnitText({
-  input,
-  unitText,
-  expectedUnit,
+function resolveUnit({
+  source,
+  suffix,
+  target,
 }: {
-  input: string
-  unitText: string
-  expectedUnit: BaseTscircuitUnit | undefined
+  source: string
+  suffix: string
+  target: BaseTscircuitUnit | undefined
 }): ResolvedUnit {
-  if (unitText === "") {
-    return { parsedUnit: null, unitOfValue: null, multiplier: 1 }
+  if (suffix === "") {
+    return { symbol: null, base: null, factor: 1 }
   }
 
-  let unit = getUnitDefinition(unitText)
-  const barePrefixMultiplier = getSiPrefixMultiplier(unitText)
+  const unit = findUnit(suffix)
+  const prefixFactor = getSiPrefixMultiplier(suffix)
 
-  // With no requested unit, a lone prefix ("10k") stands alone, but "m" is
+  // With no target unit, a bare prefix ("10k") stands alone, but "m" is
   // still meters because it is a unit
   if (
-    barePrefixMultiplier !== undefined &&
-    expectedUnit === undefined &&
+    prefixFactor !== undefined &&
+    target === undefined &&
     unit === undefined
   ) {
-    return {
-      parsedUnit: null,
-      unitOfValue: null,
-      multiplier: barePrefixMultiplier,
-    }
+    return { symbol: null, base: null, factor: prefixFactor }
   }
 
-  // A lone prefix scales the requested unit, so "10m" is 10 mΩ for
-  // resistance, unless it is already a unit of that kind ("m" for "mm")
+  // A bare prefix scales the target unit, so "10m" is 10 mΩ for resistance,
+  // unless it is already a unit of that kind ("m" for "mm")
   if (
-    barePrefixMultiplier !== undefined &&
-    expectedUnit !== undefined &&
-    unit?.baseUnit !== expectedUnit
+    prefixFactor !== undefined &&
+    target !== undefined &&
+    unit?.base !== target
   ) {
-    const requestedUnit = getUnitDefinition(expectedUnit)
+    const targetUnit = findUnit(target)
     if (
-      requestedUnit?.baseUnit !== expectedUnit ||
-      !requestedUnit.acceptsPrefix
+      targetUnit === undefined ||
+      targetUnit.base !== target ||
+      !targetUnit.prefixable
     ) {
       throw new Error(
-        `Invalid value "${input}": ${expectedUnit} cannot take a bare prefix "${unitText}"`,
+        `Invalid value "${source}": ${target} cannot take a bare prefix "${suffix}"`,
       )
     }
-    return {
-      parsedUnit: null,
-      unitOfValue: expectedUnit,
-      multiplier: barePrefixMultiplier,
-    }
+    return { symbol: null, base: target, factor: prefixFactor }
   }
 
-  let multiplier: number
-  if (unit !== undefined) {
-    multiplier = unit.factor
-  } else {
-    const prefixed = splitPrefixedUnit(unitText)
-    if (prefixed === undefined) {
-      if (isBrokenNumber(unitText)) {
-        throw new Error(`Invalid value "${input}": malformed number`)
+  let scale: UnitScale | undefined = unit
+  if (scale === undefined) {
+    scale = findPrefixedUnit(suffix)
+    if (scale === undefined) {
+      if (isNumeralFragment(suffix)) {
+        throw new Error(`Invalid value "${source}": malformed number`)
       }
-      throw new Error(`Invalid value "${input}": unknown unit "${unitText}"`)
-    }
-    unit = prefixed.unit
-    multiplier = prefixed.prefixMultiplier * unit.factor
-    // Powers of ten can multiply to float noise, e.g. 1e-9 * 1e3 is
-    // 0.0000010000000000000002, so round those back to the exact power
-    if (unit.factor !== 1 && Number.isInteger(unit.factor)) {
-      multiplier = Number(multiplier.toPrecision(15))
+      throw new Error(`Invalid value "${source}": unknown unit "${suffix}"`)
     }
   }
 
-  if (expectedUnit !== undefined && unit.baseUnit !== expectedUnit) {
+  if (target !== undefined && scale.base !== target) {
     throw new Error(
-      `Invalid value "${input}": expected ${expectedUnit}, got "${unitText}" (${unit.baseUnit})`,
+      `Invalid value "${source}": expected ${target}, got "${suffix}" (${scale.base})`,
     )
   }
-  return { parsedUnit: unitText, unitOfValue: unit.baseUnit, multiplier }
+  return { symbol: suffix, base: scale.base, factor: scale.factor }
 }
 
-type ScalarResult = {
-  parsedUnit: string | null
-  unitOfValue: BaseTscircuitUnit | null
-  value: number | null
+function isPoint(input: unknown): input is PointInput {
+  return (
+    typeof input === "object" && input !== null && "x" in input && "y" in input
+  )
 }
 
 function parseScalar(
   input: unknown,
-  unitOfValue: BaseTscircuitUnit | undefined,
-): ScalarResult {
-  if (input === undefined || input === null)
-    return { parsedUnit: null, unitOfValue: null, value: null }
-  if (typeof input === "number")
-    return { parsedUnit: null, unitOfValue: null, value: input }
+  target: BaseTscircuitUnit | undefined,
+): Quantity<number> {
+  if (input === undefined || input === null) {
+    return { symbol: null, base: null, value: null }
+  }
+  if (typeof input === "number") {
+    return { symbol: null, base: null, value: input }
+  }
   if (typeof input !== "string") {
     throw new Error(
       `Invalid value: expected a string, number or { x, y } point, got ${typeof input}`,
     )
   }
 
-  const ast = parseSiText(input)
-  const unit = resolveUnitText({
-    input,
-    unitText: ast.unitText,
-    expectedUnit: unitOfValue,
-  })
-  const converted = Number(ast.numberText) * unit.multiplier
-  if (!Number.isFinite(converted)) {
+  const { numeral, suffix } = scanQuantity(input)
+  const unit = resolveUnit({ source: input, suffix, target })
+  const value = Number(numeral) * unit.factor
+  if (!Number.isFinite(value)) {
     throw new Error(`Invalid value "${input}": out of range`)
   }
+  return { symbol: unit.symbol, base: unit.base, value }
+}
+
+function parsePoint(
+  point: PointInput,
+  target: BaseTscircuitUnit | undefined,
+): Quantity<Point> {
+  let x = parseScalar(point.x, target)
+  let y = parseScalar(point.y, target)
+  if (target === undefined) {
+    if (x.base !== null && y.base !== null && x.base !== y.base) {
+      throw new Error(
+        `Invalid value "${point.y}": expected ${x.base}, got "${y.symbol}" (${y.base})`,
+      )
+    }
+    // A coordinate with no unit takes the other one's, so { x: "10k",
+    // y: "5mm" } fails like ("10k", "mm") does
+    if (x.base === null && y.base !== null) {
+      x = parseScalar(point.x, y.base)
+    } else if (y.base === null && x.base !== null) {
+      y = parseScalar(point.y, x.base)
+    }
+  }
+  // Runtime guard for JS callers passing null/undefined coordinates
+  if (x.value === null || y.value === null) {
+    return { symbol: null, base: null, value: null }
+  }
   return {
-    parsedUnit: unit.parsedUnit,
-    unitOfValue: unit.unitOfValue,
-    value: converted,
+    symbol: x.symbol ?? y.symbol,
+    base: x.base ?? y.base,
+    value: { x: x.value, y: y.value },
+  }
+}
+
+function toParsedQuantity<T>(quantity: Quantity<T>): ParsedQuantity<T> {
+  return {
+    parsedUnit: quantity.symbol,
+    unitOfValue: quantity.base,
+    value: quantity.value,
   }
 }
 
 export function parseAndConvertSiUnit(
-  v: {
-    x: string | number
-    y: string | number
-  },
-  unitOfValue?: BaseTscircuitUnit,
-): {
-  parsedUnit: string | null
-  unitOfValue: BaseTscircuitUnit | null
-  value: { x: number; y: number } | null
-}
+  input: PointInput,
+  target?: BaseTscircuitUnit,
+): ParsedQuantity<Point>
 export function parseAndConvertSiUnit(
-  v: string | number | undefined | null,
-  unitOfValue?: BaseTscircuitUnit,
-): {
-  parsedUnit: string | null
-  unitOfValue: BaseTscircuitUnit | null
-  value: number | null
-}
+  input: string | number | undefined | null,
+  target?: BaseTscircuitUnit,
+): ParsedQuantity<number>
 export function parseAndConvertSiUnit(
-  v:
-    | string
-    | number
-    | undefined
-    | null
-    | { x: string | number; y: string | number },
-  unitOfValue?: BaseTscircuitUnit,
-): {
-  parsedUnit: string | null
-  unitOfValue: BaseTscircuitUnit | null
-  value: null | number | { x: number; y: number }
-} {
-  if (typeof v === "object" && v !== null && "x" in v && "y" in v) {
-    const { x, y } = v
-    let xResult = parseScalar(x, unitOfValue)
-    let yResult = parseScalar(y, unitOfValue)
-    if (unitOfValue === undefined) {
-      if (
-        xResult.unitOfValue !== null &&
-        yResult.unitOfValue !== null &&
-        xResult.unitOfValue !== yResult.unitOfValue
-      ) {
-        throw new Error(
-          `Invalid value "${y}": expected ${xResult.unitOfValue}, got "${yResult.parsedUnit}" (${yResult.unitOfValue})`,
-        )
-      }
-      // A coordinate with no unit takes the other one's, so { x: "10k",
-      // y: "5mm" } fails like ("10k", "mm") does
-      if (xResult.unitOfValue === null && yResult.unitOfValue !== null) {
-        xResult = parseScalar(x, yResult.unitOfValue)
-      } else if (yResult.unitOfValue === null && xResult.unitOfValue !== null) {
-        yResult = parseScalar(y, xResult.unitOfValue)
-      }
-    }
-    if (xResult.value === null || yResult.value === null) {
-      return { parsedUnit: null, unitOfValue: null, value: null }
-    }
-    return {
-      parsedUnit: xResult.parsedUnit ?? yResult.parsedUnit,
-      unitOfValue: xResult.unitOfValue ?? yResult.unitOfValue,
-      value: { x: xResult.value, y: yResult.value },
-    }
+  input: string | number | undefined | null | PointInput,
+  target?: BaseTscircuitUnit,
+): ParsedQuantity<number | Point> {
+  if (isPoint(input)) {
+    return toParsedQuantity(parsePoint(input, target))
   }
-  return parseScalar(v, unitOfValue)
+  return toParsedQuantity(parseScalar(input, target))
 }

@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test"
 import { type BaseTscircuitUnit, parseAndConvertSiUnit } from "../index"
 
-// tscircuit/core#6084: these typos used to parse as a different number
-// instead of throwing, e.g. "10kkΩ" -> 10 MΩ and "10kk" -> 10 Ω
-const typos: Array<[typo: string, unit: "Ω" | "F" | "Hz"]> = [
+// tscircuit/core#6084: these invalid literals used to parse as a different
+// number instead of throwing, e.g. "10kkΩ" -> 10 MΩ and "10kk" -> 10 Ω
+const stackedPrefixCases: Array<[source: string, target: "Ω" | "F" | "Hz"]> = [
   ["10kk", "Ω"],
   ["10k-", "Ω"],
   ["10kΩΩ", "Ω"],
@@ -16,15 +16,15 @@ const typos: Array<[typo: string, unit: "Ω" | "F" | "Hz"]> = [
 ]
 
 test("rejects stacked prefixes and leftover unit text", () => {
-  for (const [typo, unit] of typos) {
-    expect(() => parseAndConvertSiUnit(typo, unit)).toThrow(
-      `Invalid value "${typo}": unknown unit`,
+  for (const [source, target] of stackedPrefixCases) {
+    expect(() => parseAndConvertSiUnit(source, target)).toThrow(
+      `Invalid value "${source}": unknown unit`,
     )
   }
 })
 
 test("rejects unknown units and prefixes on units that do not take one", () => {
-  for (const typo of [
+  for (const source of [
     "1kmilliohm",
     "1kmegohm",
     "1kma",
@@ -50,14 +50,14 @@ test("rejects unknown units and prefixes on units that do not take one", () => {
     "1kml",
     "1kkm",
   ]) {
-    expect(() => parseAndConvertSiUnit(typo)).toThrow(
-      `Invalid value "${typo}": unknown unit`,
+    expect(() => parseAndConvertSiUnit(source)).toThrow(
+      `Invalid value "${source}": unknown unit`,
     )
   }
 })
 
 test("rejects malformed and out of range numbers", () => {
-  for (const typo of [
+  for (const source of [
     "",
     "   ",
     ".",
@@ -68,11 +68,11 @@ test("rejects malformed and out of range numbers", () => {
     "NaN",
     "Infinity",
   ]) {
-    expect(() => parseAndConvertSiUnit(typo, "V")).toThrow(
-      `Invalid value "${typo}": expected a number`,
+    expect(() => parseAndConvertSiUnit(source, "V")).toThrow(
+      `Invalid value "${source}": expected a number`,
     )
   }
-  for (const typo of [
+  for (const source of [
     "1.2.3",
     "1e",
     "1e+",
@@ -86,13 +86,13 @@ test("rejects malformed and out of range numbers", () => {
     "10-5",
     "10 20",
   ]) {
-    expect(() => parseAndConvertSiUnit(typo)).toThrow(
-      `Invalid value "${typo}": malformed number`,
+    expect(() => parseAndConvertSiUnit(source)).toThrow(
+      `Invalid value "${source}": malformed number`,
     )
   }
-  for (const typo of ["1e309", "-1e309", "1e308kΩ"]) {
-    expect(() => parseAndConvertSiUnit(typo, "Ω")).toThrow(
-      `Invalid value "${typo}": out of range`,
+  for (const source of ["1e309", "-1e309", "1e308kΩ"]) {
+    expect(() => parseAndConvertSiUnit(source, "Ω")).toThrow(
+      `Invalid value "${source}": out of range`,
     )
   }
 })
@@ -135,9 +135,9 @@ test("rejects a unit of the wrong kind", () => {
   expect(() => parseAndConvertSiUnit("10m", "ms")).toThrow(
     'Invalid value "10m": ms cannot take a bare prefix "m"',
   )
-  for (const unit of ["mm", "ms", "ml", "deg"] as const) {
-    expect(() => parseAndConvertSiUnit("10k", unit)).toThrow(
-      `Invalid value "10k": ${unit} cannot take a bare prefix "k"`,
+  for (const target of ["mm", "ms", "ml", "deg"] as const) {
+    expect(() => parseAndConvertSiUnit("10k", target)).toThrow(
+      `Invalid value "10k": ${target} cannot take a bare prefix "k"`,
     )
   }
 })
@@ -193,11 +193,11 @@ test("handles points and numeric inputs", () => {
 })
 
 test("reads one prefix followed by a matching unit", () => {
-  const expectations: Array<
+  const conversions: Array<
     [
-      input: string,
-      expectedUnit: BaseTscircuitUnit | undefined,
-      result: ReturnType<typeof parseAndConvertSiUnit>,
+      source: string,
+      target: BaseTscircuitUnit | undefined,
+      expected: ReturnType<typeof parseAndConvertSiUnit>,
     ]
   > = [
     ["10kΩ", "Ω", { parsedUnit: "kΩ", unitOfValue: "Ω", value: 10_000 }],
@@ -240,8 +240,8 @@ test("reads one prefix followed by a matching unit", () => {
     ["2ft", undefined, { parsedUnit: "ft", unitOfValue: "mm", value: 609.6 }],
     ["90deg", "deg", { parsedUnit: "deg", unitOfValue: "deg", value: 90 }],
   ]
-  for (const [input, expectedUnit, result] of expectations) {
-    expect(parseAndConvertSiUnit(input, expectedUnit)).toEqual(result)
+  for (const [source, target, expected] of conversions) {
+    expect(parseAndConvertSiUnit(source, target)).toEqual(expected)
   }
   expect(parseAndConvertSiUnit("1mrad").value).toBe(1e-3 * (180 / Math.PI))
   expect(parseAndConvertSiUnit("10mil").value).toBeCloseTo(0.254, 12)
