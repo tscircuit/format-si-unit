@@ -1,4 +1,5 @@
 import { SI_PREFIXES, getSiPrefixMultiplier } from "./get-si-prefix-multiplier"
+import { isBrokenNumber, parseSiText } from "./parse-si-text"
 
 export type BaseTscircuitUnit =
   | "ms"
@@ -59,19 +60,6 @@ const PREFIXES_LONGEST_FIRST = SI_PREFIXES.filter(
   (prefix) => prefix !== "",
 ).sort((a, b) => b.length - a.length)
 
-/** sign? mantissa exponent? whitespace? unitText */
-const SI_TEXT_PATTERN =
-  /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*(.*)$/s
-
-/** Text left after a number that is a broken number rather than a unit */
-const MALFORMED_NUMBER_PATTERN = /^(?:[\d.+-]|[eE](?:$|[+.\d\seE-]))/
-
-/** "-4.7e3 kΩ" parses to { numberText: "-4.7e3", unitText: "kΩ" } */
-type SiTextAst = {
-  numberText: string
-  unitText: string
-}
-
 type ResolvedUnit = {
   parsedUnit: string | null
   unitOfValue: BaseTscircuitUnit | null
@@ -81,14 +69,6 @@ type ResolvedUnit = {
 function getUnitDefinition(unitText: string): UnitDefinition | undefined {
   if (!Object.hasOwn(UNITS, unitText)) return undefined
   return UNITS[unitText]
-}
-
-function parseSiText(input: string): SiTextAst {
-  const match = input.trim().match(SI_TEXT_PATTERN)
-  if (!match) {
-    throw new Error(`Invalid value "${input}": expected a number`)
-  }
-  return { numberText: match[1]!, unitText: match[2]! }
 }
 
 /** Splits "kΩ" into the multiplier of "k" and the unit "Ω" */
@@ -162,7 +142,7 @@ function resolveUnitText({
   } else {
     const prefixed = splitPrefixedUnit(unitText)
     if (prefixed === undefined) {
-      if (MALFORMED_NUMBER_PATTERN.test(unitText)) {
+      if (isBrokenNumber(unitText)) {
         throw new Error(`Invalid value "${input}": malformed number`)
       }
       throw new Error(`Invalid value "${input}": unknown unit "${unitText}"`)
