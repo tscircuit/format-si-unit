@@ -242,12 +242,6 @@ export function parseAndConvertSiUnit(
 } {
   if (v === undefined || v === null)
     return { parsedUnit: null, unitOfValue: null, value: null }
-  if (typeof v === "string" && v.match(/^-?[\d.]+$/))
-    return {
-      value: Number.parseFloat(v),
-      parsedUnit: null,
-      unitOfValue: null,
-    }
   if (typeof v === "number")
     return { value: v, parsedUnit: null, unitOfValue: null }
   if (typeof v === "object" && "x" in v && "y" in v) {
@@ -266,14 +260,21 @@ export function parseAndConvertSiUnit(
       },
     }
   }
-  const reversedInputString = v.toString().split("").reverse().join("")
+  const trimmed = v.toString().trim()
+  if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(trimmed))
+    return {
+      value: Number.parseFloat(trimmed),
+      parsedUnit: null,
+      unitOfValue: null,
+    }
+  const reversedInputString = trimmed.split("").reverse().join("")
   const unitReversed = reversedInputString.match(/[^\d\s]+/)?.[0]
   if (!unitReversed) {
     throw new Error(`Could not determine unit: "${v}"`)
   }
   const unit = unitReversed.split("").reverse().join("")
 
-  const numberPart = v.slice(0, -unit.length)
+  const numberPart = trimmed.slice(0, -unit.length)
   const bareSiPrefixMultiplier = getSiPrefixMultiplier(unit)
   if (unitOfValue && bareSiPrefixMultiplier != null) {
     return {
